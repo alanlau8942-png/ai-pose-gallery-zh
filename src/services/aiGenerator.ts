@@ -3,6 +3,7 @@ import type { ApiConfig, ExtraReferenceImage, ImageProviderId, RecipeState } fro
 import { getGptInputFidelity } from '@/lib/gptImageCapabilities'
 import { applyWorkflowOverrides, getWorkflowImages, validateReferenceCombinations, workflowIdentity, type ComfyObjectInfo } from '@/lib/comfyWorkflowParameters'
 import { poseImagePath, referenceImageUrl } from '@/lib/recipeImages'
+import { isDuoPose } from '@/api/gallery'
 import qwen2509ThreeImageWorkflow from '@/workflows/qwen_image_edit_2509_3img.api.json'
 
 export interface ProviderModelOption {
@@ -22,6 +23,7 @@ export const PROVIDER_META: Record<
     shortName: string
     defaultBaseUrl: string
     docUrl: string
+    keyUrl?: string
     models: ProviderModelOption[]
   }
 > = {
@@ -32,10 +34,10 @@ export const PROVIDER_META: Record<
     defaultBaseUrl: 'https://generativelanguage.googleapis.com',
     docUrl: 'https://ai.google.dev/gemini-api/docs/image-generation',
     models: [
-      { value: 'gemini-3.1-flash-image-preview', label: 'gemini-3.1-flash-image-preview' },
-      { value: 'gemini-3-pro-image-preview', label: 'gemini-3-pro-image-preview' },
-      { value: 'gemini-2.5-flash-image', label: 'gemini-2.5-flash-image' },
-      { value: 'gemini-2.5-flash-image-preview', label: 'gemini-2.5-flash-image-preview' },
+      { value: 'gemini-nano-banana-2.1', label: 'gemini-nano-banana-2.1' },
+      { value: 'gemini-3-pro-image', label: 'gemini-3-pro-image' },
+      { value: 'gemini-3.1-flash-image', label: 'gemini-3.1-flash-image' },
+      { value: 'gemini-3.1-flash-lite-image', label: 'gemini-3.1-flash-lite-image' },
       { value: 'custom', label: '自定义模型 ID' },
     ],
   },
@@ -54,6 +56,30 @@ export const PROVIDER_META: Record<
       { value: 'gpt-image-2', label: 'gpt-image-2' },
       { value: 'gpt-image-1.5', label: 'gpt-image-1.5' },
       { value: 'gpt-image-1', label: 'gpt-image-1' },
+      { value: 'custom', label: '自定义模型 ID' },
+    ],
+  },
+  openwego: {
+    id: 'openwego',
+    name: 'OpenWego',
+    shortName: 'OpenWego',
+    defaultBaseUrl: 'https://openwego.com',
+    docUrl: 'https://openwego.com',
+    keyUrl: 'https://openwego.com/account',
+    models: [
+      { value: 'open-image-v2', label: 'open-image-v2' },
+      { value: 'custom', label: '自定义模型 ID' },
+    ],
+  },
+  atomflow: {
+    id: 'atomflow',
+    name: 'Atomflow',
+    shortName: 'Atomflow',
+    defaultBaseUrl: 'https://atomflow.vip',
+    docUrl: 'https://atomflow.vip',
+    keyUrl: 'https://atomflow.vip',
+    models: [
+      { value: 'gpt-image-2.6-sunburst', label: 'gpt-image-2.6-sunburst' },
       { value: 'custom', label: '自定义模型 ID' },
     ],
   },
@@ -165,7 +191,10 @@ const PHOTO_STYLES = new Set(['realistic', 'fashion', 'film'])
 export function buildRecipePrompt(recipe: RecipeState, stylePreset = 'realistic', workflowImages: ExtraReferenceImage[] = []): string {
   const styleInfo = STYLE_PRESETS[stylePreset] ?? STYLE_PRESETS.realistic
   const isPhoto = PHOTO_STYLES.has(stylePreset)
-  const faceless = !recipe.portrait && !workflowImages.some((image) => image.role === 'character_sheet') && Boolean(recipe.costume && recipe.pose)
+  // 双人姿势只送 3 张参考图 [人像 1, 人像 2, 姿势]，服装只进提示词文字（OpenWego 等只收 1–3 张）；
+  // 因此双人模式下服装不占图序号，附加图也不发送（见 generateCharacterImage）。
+  const duo = isDuoPose(recipe.pose)
+  const faceless = !(recipe.portrait || recipe.portrait2) && !workflowImages.some((image) => image.role === 'character_sheet') && Boolean((recipe.costume || recipe.costume2) && recipe.pose)
   const clauses: string[] = []
   let idx = 1
   let costumeIdx = 0
@@ -175,11 +204,47 @@ export function buildRecipePrompt(recipe: RecipeState, stylePreset = 'realistic'
     idx++
   })
 
-  if (recipe.portrait) {
-    const hairDesc =
-      recipe.portrait.发型名称 && recipe.portrait.发型名称 !== '标准基础款'
-        ? recipe.portrait.标题
-        : recipe.portrait.发长
+  // 性别只按人像「分区」判断：「男性参考」→男性，「正脸参考」「造型氛围」→女性；上传人像不确定性别，不写性别词。
+  const genderOf = (portrait: NonNullable<RecipeState['portrait']>): '' | '男性' | '女性' =>
+    portrait.分区 === '男性参考' ? '男性'
+    : portrait.分区 === '正脸参考' || portrait.分区 === '造型氛围' ? '女性'
+    : ''
+  // 男性人像的标题是人像名（如「法国 · 男性人像」），不能当发型描述用；男性改用短发型名（如「男士短发・凌乱」）。
+  // 女性保持原样（标题当发型描述），避免改动既有单人提示词。
+  const hairDescOf = (portrait: NonNullable<RecipeState['portrait']>) =>
+    portrait.分区 === '男性参考' && portrait.发型名称 && portrait.发型名称 !== '标准基础款'
+      ? portrait.发型名称
+      : portrait.发型名称 && portrait.发型名称 !== '标准基础款' ? portrait.标题 : portrait.发长
+
+  if (duo && (recipe.portrait || recipe.portrait2)) {
+    // 双人版：图一 = 人像 1，图二 = 人像 2；两人各自按对应参考图保持脸、发型、发色、肤色与服装，互不串换。
+    // 每人穿自己的服装槽：人物 1 穿服装 1、人物 2 穿服装 2；没填或上传服装无文字描述时保留本人原有服装。
+    const persons: Array<{ n: number; figureNo: number; item: NonNullable<RecipeState['portrait']>; gender: '' | '男性' | '女性' }> = []
+    for (const [n, item] of [[1, recipe.portrait], [2, recipe.portrait2]] as const) {
+      if (!item) continue
+      const figureNo = idx++
+      const gender = genderOf(item)
+      const genderLabel = gender ? `（${gender}）` : ''
+      // 只有图库服装才有名称/关键词可写进文字条款；上传服装无文字描述、服装条款会略过，
+      // 此时对应人物保留自己参考图的服装，不引用不存在的条款。
+      const ownCostume = n === 1 ? recipe.costume : recipe.costume2
+      const outfit = ownCostume && ownCostume.source !== 'upload'
+        ? `穿着下方“服装 ${n}”条款所述的服装。`
+        : `保留图${figureNo}人物原有可见服装与配饰，不复制姿势参考图的服装或白模外观。`
+      clauses.push(
+        item.source === 'upload'
+          ? `• 人物 ${n}${genderLabel}：图${figureNo}中的人物，保持其脸型、五官、发型和发色一致，肤色以图${figureNo}为准。${outfit}`
+          : `• 人物 ${n}${genderLabel}：图${figureNo}中的人物，保持其脸型、五官、发型（${hairDescOf(item)}）和发色一致，肤色以图${figureNo}为准。${outfit}`
+      )
+      persons.push({ n, figureNo, item, gender })
+    }
+    if (persons.length === 2) {
+      const g1 = persons[0].gender ? `（${persons[0].gender}）` : ''
+      const g2 = persons[1].gender ? `（${persons[1].gender}）` : ''
+      clauses.push(`• 双人对应：图${persons[0].figureNo}是人物 1${g1}、图${persons[1].figureNo}是人物 2${g2}，两人的脸型、五官、发型、发色、肤色和服装各自按对应参考图保持，互不串换。`)
+    }
+  } else if (recipe.portrait) {
+    const hairDesc = hairDescOf(recipe.portrait)
     const skin = '人物的肤色必须与图一人物一致，所有裸露皮肤（包括服装镂空处露出的皮肤）必须与脸部肤色统一，统一后的肤色与质感按风格要求呈现。'
     const outfit = recipe.costume ? '' : '保留图1人物原有可见服装与配饰，不复制姿势参考图的服装或白模外观。'
     clauses.push(
@@ -189,20 +254,44 @@ export function buildRecipePrompt(recipe: RecipeState, stylePreset = 'realistic'
     )
     idx++
   }
-  if (recipe.costume) {
-    costumeIdx = idx
-    clauses.push(
-      recipe.costume.source === 'upload'
-        ? `• 服装：让人物穿上图${idx}中展示的整套服装和配饰，每件单品的颜色、款式、面料与配饰都以图${idx}为准。`
-        : `• 服装：让人物穿上图${idx}中展示的整套服装和配饰（参考名称：${recipe.costume.服装名称}），每件单品的颜色、款式、面料与配饰都以图${idx}为准，名称仅作辅助说明。`
-    )
-    idx++
+  if (duo ? (recipe.costume || recipe.costume2) : recipe.costume) {
+    if (duo) {
+      // 双人模式不单独送服装图：只把服装写进文字，按人分开写（人物 1 穿服装 1、人物 2 穿服装 2），两人的服装互不串换。
+      // 图库服装才有名称/关键词可描述；上传服装没有文字描述、无法引用，直接略过，对应人物保留原有服装。
+      for (const [n, item] of [[1, recipe.costume], [2, recipe.costume2]] as const) {
+        if (!item || item.source === 'upload') continue
+        const keywords = item.关键词?.trim() || (item.标签 || []).join('、')
+        clauses.push(
+          `• 服装 ${n}：人物 ${n}穿着参考服装（参考名称：${item.服装名称}${keywords ? `，关键词：${keywords}` : ''}），每件单品的颜色、款式、面料与配饰以文字描述为准。`
+        )
+      }
+    } else if (recipe.costume) {
+      // 无图服装（如新增的男士底裤条目，没有可送的服装图）：只按名称与关键词写纯文字条款，不占图序号；
+      // 有图服装走原逻辑，一字不动。
+      const hasImage = Boolean(recipe.costume.预览图 || recipe.costume.原图 || recipe.costume.缩略图)
+      if (!hasImage) {
+        const keywords = recipe.costume.关键词?.trim() || (recipe.costume.标签 || []).join('、')
+        clauses.push(
+          `• 服装：让人物穿上参考服装（参考名称：${recipe.costume.服装名称}${keywords ? `，关键词：${keywords}` : ''}），每件单品的颜色、款式、面料与配饰以文字描述为准。`
+        )
+      } else {
+        costumeIdx = idx
+        clauses.push(
+          recipe.costume.source === 'upload'
+            ? `• 服装：让人物穿上图${idx}中展示的整套服装和配饰，每件单品的颜色、款式、面料与配饰都以图${idx}为准。`
+            : `• 服装：让人物穿上图${idx}中展示的整套服装和配饰（参考名称：${recipe.costume.服装名称}），每件单品的颜色、款式、面料与配饰都以图${idx}为准，名称仅作辅助说明。`
+        )
+        idx++
+      }
+    }
   }
   if (recipe.pose) {
     const wear = costumeIdx ? `，穿着图${costumeIdx}的服装` : ''
     const body = isPhoto
       ? `最终画面中的人物是真人，皮肤真实自然${wear}`
       : `人物的肤色与质感按风格要求呈现${wear}`
+    // 2026-11-25 退回修白斑之前（一步一步排查的第一步）：姿势条款恢复成 11 月 21 日备份里的旧写法，
+    // 白斑防护、肢体防护、「必须严格按图摆出」打头全部删掉，只留「图只是动作示意」。
     clauses.push(
       recipe.pose.source === 'upload'
         ? `• 姿势：按照图${idx}中的人物动作和镜头角度摆姿势；仅参考姿势与构图，不复制图${idx}人物的外观与服装，${body}。`
@@ -217,7 +306,8 @@ export function buildRecipePrompt(recipe: RecipeState, stylePreset = 'realistic'
     clauses.push(`• 工作流参考：参考图${idx}（${reference.name || '补充参考'}）中的相关元素，具体用途以工作流要求为准。`)
     idx++
   }
-  for (const extra of recipe.extraImages || []) {
+  // 双人模式不发送附加图（3 张上限已占满），提示词里也不引用它们。
+  for (const extra of duo ? [] : (recipe.extraImages || [])) {
     clauses.push(
       `• 附加参考：融合图${idx}（${extra.name || '补充元素'}）中的元素、配饰、背景或光影细节。`
     )
@@ -274,15 +364,26 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 export async function stitchRecipeCanvas(recipe: RecipeState): Promise<string> {
   const list: Array<{ tag: string; sub: string; src: string }> = []
   let idx = 1
+  // 拼图与提示词、送图保持同一顺序与同一集合：双人模式只拼 [人像 1, 人像 2, 姿势]，
+  // 服装与附加图不进拼图（双人模式下它们也不发送）。
+  const duo = isDuoPose(recipe.pose)
 
   if (recipe.portrait) {
     list.push({
-      tag: `图${idx++} · 人像`,
+      tag: `图${idx++} · ${duo ? '人像 1' : '人像'}`,
       sub: recipe.portrait.标题,
       src: recipe.portrait.原图 || recipe.portrait.缩略图,
     })
   }
-  if (recipe.costume) {
+  if (duo && recipe.portrait2) {
+    list.push({
+      tag: `图${idx++} · 人像 2`,
+      sub: recipe.portrait2.标题,
+      src: recipe.portrait2.原图 || recipe.portrait2.缩略图,
+    })
+  }
+  // 无图服装（如新增的男士底裤条目）没有可拼的图片，跳过；提示词里走纯文字条款。
+  if (!duo && recipe.costume && (recipe.costume.预览图 || recipe.costume.原图 || recipe.costume.缩略图)) {
     list.push({
       tag: `图${idx++} · 服装`,
       sub: `${recipe.costume.分类} · ${recipe.costume.服装名称}`,
@@ -296,7 +397,7 @@ export async function stitchRecipeCanvas(recipe: RecipeState): Promise<string> {
       src: poseImagePath(recipe.pose),
     })
   }
-  for (const extra of recipe.extraImages || []) {
+  for (const extra of duo ? [] : (recipe.extraImages || [])) {
     list.push({
       tag: `图${idx++} · 附加`,
       sub: extra.name || '自定义参考图',
@@ -1415,18 +1516,23 @@ async function generateWithComfyUi(params: {
   const workflow: ComfyWorkflow = JSON.parse(check.fixedJson ?? selectedJson)
 
   // 1. 按映射槽位上传参考图并注入节点
+  // 双人姿势：3 图工作流只有 3 个图片节点，固定按 [人像 1, 人像 2, 姿势] 发送，服装只进提示词文字；
+  // 因此「服装节点」在双人模式下改送人像 2（提示词里的图 2 与该节点一致，节点 ID 集合不变，组合校验不受影响）。
+  const duo = isDuoPose(recipe.pose)
   const slotUploads: Array<{ nodeId: string; src: string | null; prefix: string; label: string }> = [
     {
       nodeId: cp.portraitNodeId,
       src: recipe.portrait ? recipe.portrait.原图 || recipe.portrait.缩略图 : null,
       prefix: 'studio_portrait',
-      label: '人像',
+      label: duo ? '人像 1' : '人像',
     },
     {
       nodeId: cp.costumeNodeId,
-      src: recipe.costume ? recipe.costume.预览图 || recipe.costume.原图 || recipe.costume.缩略图 : null,
-      prefix: 'studio_costume',
-      label: '服装',
+      src: duo
+        ? (recipe.portrait2 ? recipe.portrait2.原图 || recipe.portrait2.缩略图 : null)
+        : (recipe.costume ? recipe.costume.预览图 || recipe.costume.原图 || recipe.costume.缩略图 : null),
+      prefix: duo ? 'studio_portrait2' : 'studio_costume',
+      label: duo ? '人像 2' : '服装',
     },
     {
       nodeId: cp.poseNodeId,
@@ -1564,11 +1670,17 @@ export async function generateCharacterImage(params: {
 
   if (provider === 'pixai') return generateWithPixAi(params)
 
+  // 直连协议的送图顺序必须与 buildRecipePrompt 里的图 N 指代一致。
+  // 双人姿势只送 3 张：[人像 1, 人像 2, 姿势]；服装只进提示词文字、不单独送图
+  // （OpenWego / Atomflow 只收 1–3 张参考图，3 张上限已占满；附加图在双人模式下也不发送）。
+  // 单人模式保持原顺序 [人像, 服装, 姿势, 附加图...] 不变。
+  const duo = isDuoPose(recipe.pose)
   const rawSources = [
     recipe.portrait && (recipe.portrait.原图 || recipe.portrait.缩略图),
-    recipe.costume && (recipe.costume.预览图 || recipe.costume.原图 || recipe.costume.缩略图),
+    ...(duo ? [recipe.portrait2 && (recipe.portrait2.原图 || recipe.portrait2.缩略图)] : []),
+    ...(!duo && recipe.costume ? [recipe.costume.预览图 || recipe.costume.原图 || recipe.costume.缩略图] : []),
     recipe.pose && poseImagePath(recipe.pose),
-    ...(recipe.extraImages || []).map((x) => x.url),
+    ...(!duo ? (recipe.extraImages || []).map((x) => x.url) : []),
     ...(provider === 'comfyui' && recipe.workflowImagesIdentity === workflowIdentity(config.comfyuiParams.workflowJson)
       ? Object.values(recipe.workflowImages || {}).map((image) => image.url) : []),
   ].filter(Boolean) as string[]
@@ -1596,7 +1708,9 @@ export async function generateCharacterImage(params: {
     config.imagePassMode === 'base64' ||
     config.sendStitchedSheet ||
     (provider === 'gemini' && config.geminiParams.endpointMode === 'native') ||
-    (provider === 'gpt' && config.gptParams.endpointMode === 'images_edits')
+    (provider === 'gpt' && config.gptParams.endpointMode === 'images_edits') ||
+    provider === 'openwego' ||
+    provider === 'atomflow'
 
   const imageRefs: string[] = needBase64
     ? await Promise.all(rawSources.map(srcToPngDataUrl))
@@ -1612,12 +1726,14 @@ export async function generateCharacterImage(params: {
   // =========================================================================
   // 协议 1: OpenAI GPT Image (gpt-image-2.5 / gpt-image-2 / gpt-image-1.5 / 1)
   // =========================================================================
-  if (provider === 'gpt') {
+  if (provider === 'gpt' || provider === 'openwego' || provider === 'atomflow') {
     const g = config.gptParams
+    // OpenWego / Atomflow 只支持传统 multipart /v1/images/edits，强制走该模式
+    const endpointMode = provider === 'gpt' ? g.endpointMode : 'images_edits'
     const inputFidelity = getGptInputFidelity(model, g.inputFidelity)
     const v1 = baseUrl.endsWith('/v1') ? baseUrl : `${baseUrl}/v1`
 
-    if (g.endpointMode === 'images_edits_json') {
+    if (endpointMode === 'images_edits_json') {
       // OpenAI 最新 /v1/images/edits JSON 协议：直接传 images: [{ image_url: "https://..." }]，无需上传文件流！
       const payload: Record<string, any> = {
         model,
@@ -1643,8 +1759,8 @@ export async function generateCharacterImage(params: {
         },
         config.useProxy
       )
-      json = await res.json()
-    } else if (g.endpointMode === 'images_edits') {
+      json = await readJsonSafe(res)
+    } else if (endpointMode === 'images_edits') {
       // 传统 /v1/images/edits (multipart/form-data 二进制文件上传)
       const fd = new FormData()
       fd.append('model', model)
@@ -1653,7 +1769,9 @@ export async function generateCharacterImage(params: {
         fd.append('image[]', dataUrlToBlob(du), `ref_${i + 1}.png`)
       })
       if (g.size !== 'auto') fd.append('size', g.size)
-      if (g.quality !== 'auto') fd.append('quality', g.quality)
+      // OpenWego 只接受 quality=auto（传 high/low 都会报 Only quality=auto is supported），
+      // 试穿站也是只给 Atomflow 传 quality，OpenWego 不传
+      if (provider !== 'openwego' && g.quality !== 'auto') fd.append('quality', g.quality)
       if (inputFidelity) fd.append('input_fidelity', inputFidelity)
       if (g.background !== 'auto') fd.append('background', g.background)
       if (g.outputFormat) fd.append('output_format', g.outputFormat)
@@ -1668,8 +1786,8 @@ export async function generateCharacterImage(params: {
         },
         config.useProxy
       )
-      json = await res.json()
-    } else if (g.endpointMode === 'responses') {
+      json = await readJsonSafe(res)
+    } else if (endpointMode === 'responses') {
       // OpenAI Responses API (/v1/responses) 支持直接传 HTTPS image_url 或 Base64
       const inputContent = [
         ...allImageRefs.map((ref) => ({ type: 'input_image', image_url: ref })),
@@ -1698,7 +1816,7 @@ export async function generateCharacterImage(params: {
         },
         config.useProxy
       )
-      json = await res.json()
+      json = await readJsonSafe(res)
     } else {
       // 兼容中转站 Chat Completions，支持直接传 HTTPS URL
       const content = [
@@ -1721,7 +1839,7 @@ export async function generateCharacterImage(params: {
         },
         config.useProxy
       )
-      json = await res.json()
+      json = await readJsonSafe(res)
     }
   }
   // =========================================================================
@@ -1764,7 +1882,7 @@ export async function generateCharacterImage(params: {
         },
         config.useProxy
       )
-      json = await res.json()
+      json = await readJsonSafe(res)
     } else {
       const v1 = baseUrl.endsWith('/v1') ? baseUrl : `${baseUrl}/v1`
       const content = [
@@ -1787,7 +1905,7 @@ export async function generateCharacterImage(params: {
         },
         config.useProxy
       )
-      json = await res.json()
+      json = await readJsonSafe(res)
     }
   }
   // =========================================================================
@@ -1834,7 +1952,7 @@ export async function generateCharacterImage(params: {
       },
       config.useProxy
     )
-    json = await res.json()
+    json = await readJsonSafe(res)
   }
   // =========================================================================
   // 协议 4: 字节火山方舟 Doubao Seedream (/api/v3/images/generations)
@@ -1870,16 +1988,31 @@ export async function generateCharacterImage(params: {
       },
       config.useProxy
     )
-    json = await res.json()
+    json = await readJsonSafe(res)
   }
 
   if (!res.ok) {
-    const errMsg =
-      json?.error?.message ||
-      json?.message ||
-      json?.code ||
-      `请求失败 (HTTP ${res.status})`
-    throw new Error(`[${PROVIDER_META[provider].shortName}] ${errMsg}`)
+    // 失败时务必把 HTTP 状态码和服务端给的错误码/类型带出来：有些中转网关会把改写后的提示词
+    // 全文塞进 error.message（2026-11-25 Atomflow 实测：弹窗里只有提示词全文，看不到真正原因），
+    // 只透传 message 会把真正的原因吞掉；超长 message 截断，避免整段提示词刷屏。
+    const errObj = (json && typeof json === 'object' ? json.error : undefined) as
+      | { message?: unknown; code?: unknown; type?: unknown }
+      | undefined
+    const rawMsg =
+      (typeof errObj?.message === 'string' ? errObj.message : '') ||
+      (typeof json?.message === 'string' ? json.message : '') ||
+      (typeof json?._raw === 'string' ? json._raw : '')
+    const errCode =
+      (typeof errObj?.code === 'string' ? errObj.code : '') ||
+      (typeof json?.code === 'string' ? json.code : '')
+    const errType =
+      (typeof errObj?.type === 'string' ? errObj.type : '') ||
+      (typeof json?.type === 'string' ? json.type : '')
+    const errMsg = rawMsg.length > 300 ? `${rawMsg.slice(0, 300)}…（已截断，共 ${rawMsg.length} 字）` : rawMsg
+    const detail = [errCode, errType].filter(Boolean).join(' / ')
+    throw new Error(
+      `[${PROVIDER_META[provider].shortName}] 请求失败 (HTTP ${res.status})${detail ? ` · ${detail}` : ''}${errMsg ? `：${errMsg}` : ''}`
+    )
   }
 
   const imageUrl = extractUniversalImage(json)

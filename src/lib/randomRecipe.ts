@@ -1,6 +1,6 @@
 import type { CostumeItem, PortraitItem, PoseItem, RecipeState } from '@/types/gallery'
 
-export type ReferenceSlot = 'portrait' | 'costume' | 'pose'
+export type ReferenceSlot = 'portrait' | 'portrait2' | 'costume' | 'costume2' | 'pose'
 export type RandomScope = 'similar' | 'all'
 export interface ReferencePools { portraits?: PortraitItem[]; costumes?: CostumeItem[]; poses?: PoseItem[] }
 
@@ -9,12 +9,12 @@ export function randomSlot(recipe: RecipeState, slot: ReferenceSlot, scope: Rand
   const current = recipe[slot]
   if (scope === 'similar' && current?.source === 'upload') return null
   let candidates: Array<PortraitItem | CostumeItem | PoseItem>
-  if (slot === 'portrait') {
-    const selected = recipe.portrait
+  if (slot === 'portrait' || slot === 'portrait2') {
+    const selected = recipe[slot]
     candidates = (pools.portraits || []).filter((item) => item.source !== 'upload' && item.id !== current?.id &&
       (scope === 'all' || !selected || (item.分区 === selected.分区 && item.发长 === selected.发长)))
-  } else if (slot === 'costume') {
-    const selected = recipe.costume
+  } else if (slot === 'costume' || slot === 'costume2') {
+    const selected = recipe[slot]
     candidates = (pools.costumes || []).filter((item) => item.source !== 'upload' && item.id !== current?.id &&
       (scope === 'all' || !selected || (item.source === selected.source && (item.一级分类 || '现实') === (selected.一级分类 || '现实') && item.分类 === selected.分类)))
   } else {

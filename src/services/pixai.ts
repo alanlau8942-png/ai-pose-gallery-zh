@@ -1,4 +1,5 @@
 import type { ApiConfig, PixAiParams, RecipeState } from '@/types/gallery'
+import { isDuoPose } from '@/api/gallery'
 import { poseImagePath, referenceImageUrl } from '@/lib/recipeImages'
 import type { GenerationProgress } from './aiGenerator'
 
@@ -45,6 +46,8 @@ export function pixAiBaseUrl(value: string) {
   return base
 }
 export function pixAiSources(recipe: RecipeState): [string, string, string] {
+  // PixAI 固定按 [人像, 服装, 姿势] 上传三图，双人姿势需要 [人像 1, 人像 2, 姿势]，装不下，明确拒绝而不是悄悄少送一张。
+  if (isDuoPose(recipe.pose)) throw new Error('[PixAI] 双人姿势暂不支持：PixAI 固定按人像、服装、姿势上传三图，请切换到 OpenWego / Gemini 等协议')
   if (!recipe.portrait || !recipe.costume || !recipe.pose) throw new Error('[PixAI] 请补齐人像、服装、姿势三张参考图')
   if (recipe.extraImages?.length) throw new Error('[PixAI] 最多支持三图，请先移除附加参考图')
   return [recipe.portrait.原图 || recipe.portrait.缩略图,

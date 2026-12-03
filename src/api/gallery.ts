@@ -22,6 +22,39 @@ export function isNsfwPose(item: PoseItem | PoseGroup): boolean {
   return NSFW_POSE_SYSTEMS.has(sys)
 }
 
+/** 体系名以「双人」开头即为双人姿势（不硬编码具体体系名，以后新增双人体系自动生效）。 */
+export function isDuoPoseSystem(system: string | undefined | null): boolean {
+  return typeof system === 'string' && system.startsWith('双人')
+}
+
+export function isDuoPose(item: PoseItem | PoseGroup | null | undefined): boolean {
+  if (!item) return false
+  const sys = '体系' in item ? item.体系 : item.system
+  return isDuoPoseSystem(sys)
+}
+
+/** 明确标为男性的单人体（如「全身单人・男士」）。 */
+export const MALE_POSE_SYSTEMS = new Set(['全身单人・男士'])
+
+export type PoseGender = 'all' | 'female' | 'male'
+
+/**
+ * 姿势体系归属的性别（纯函数，供姿势库性别筛选复用）。
+ * - 「全身单人・男士」→ 男性；
+ * - 双人体（体系以「双人」开头，如双人缠绵）→ 'duo'，男女双人，不属于单人男女，只在「全部」下出现；
+ * - 其余单人体（如上半身单人、全身单人・标准系、全身单人・性感系）→ 女性。
+ */
+export function poseGenderOfSystem(system: string): PoseGender | 'duo' {
+  if (MALE_POSE_SYSTEMS.has(system)) return 'male'
+  if (isDuoPoseSystem(system)) return 'duo'
+  return 'female'
+}
+
+/** 该体系是否属于指定性别筛选（'all' 不限）。 */
+export function poseSystemMatchesGender(system: string, gender: PoseGender): boolean {
+  return gender === 'all' || poseGenderOfSystem(system) === gender
+}
+
 export function isNsfwCostumeCategory(category: string): boolean {
   return NSFW_COSTUME_CATEGORIES.has(category)
 }

@@ -33,7 +33,7 @@ export interface CostumeView {
 }
 
 export interface CostumeItem {
-  source?: 'upload' | 'charadb' | 'gia-anime' | 'shisei'
+  source?: 'upload' | 'charadb' | 'gia-anime' | 'shisei' | 'wavespeed'
   views?: CostumeView[]
   selectedView?: string
   一级分类?: '现实' | '二次元'
@@ -78,14 +78,18 @@ export interface ExtraReferenceImage {
 
 export interface RecipeState {
   portrait: PortraitItem | null
+  /** 双人姿势时的第二个人像；单人姿势下恒为 null。旧存档没有该字段，读取时按 null 处理。 */
+  portrait2: PortraitItem | null
   costume: CostumeItem | null
+  /** 双人姿势时的第二件服装（人物 2 穿）；单人姿势下恒为 null。旧存档没有该字段，读取时按 null 处理。 */
+  costume2: CostumeItem | null
   pose: PoseItem | null
   workflowImages?: Record<string, ExtraReferenceImage>
   workflowImagesIdentity?: string
   extraImages?: ExtraReferenceImage[]
 }
 
-export type ImageProviderId = 'gemini' | 'gpt' | 'qwen' | 'doubao' | 'comfyui' | 'pixai'
+export type ImageProviderId = 'gemini' | 'gpt' | 'qwen' | 'doubao' | 'comfyui' | 'pixai' | 'openwego' | 'atomflow'
 
 export interface ProviderEndpointConfig {
   baseUrl: string

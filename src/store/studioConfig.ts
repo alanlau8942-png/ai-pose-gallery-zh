@@ -27,6 +27,18 @@ export const DEFAULT_API_CONFIG: ApiConfig = {
       model: PROVIDER_META.gpt.models[0].value,
       customModel: '',
     },
+    openwego: {
+      baseUrl: PROVIDER_META.openwego.defaultBaseUrl,
+      apiKey: '',
+      model: PROVIDER_META.openwego.models[0].value,
+      customModel: '',
+    },
+    atomflow: {
+      baseUrl: PROVIDER_META.atomflow.defaultBaseUrl,
+      apiKey: '',
+      model: PROVIDER_META.atomflow.models[0].value,
+      customModel: '',
+    },
     qwen: {
       baseUrl: PROVIDER_META.qwen.defaultBaseUrl,
       apiKey: '',
@@ -132,6 +144,8 @@ export function mergeStoredConfig(raw: unknown): ApiConfig {
     providers: {
       gemini: { ...DEFAULT_API_CONFIG.providers.gemini, ...obj.providers?.gemini },
       gpt: { ...DEFAULT_API_CONFIG.providers.gpt, ...obj.providers?.gpt },
+      openwego: { ...DEFAULT_API_CONFIG.providers.openwego, ...obj.providers?.openwego },
+      atomflow: { ...DEFAULT_API_CONFIG.providers.atomflow, ...obj.providers?.atomflow },
       qwen: { ...DEFAULT_API_CONFIG.providers.qwen, ...obj.providers?.qwen },
       doubao: { ...DEFAULT_API_CONFIG.providers.doubao, ...obj.providers?.doubao },
       pixai: { ...DEFAULT_API_CONFIG.providers.pixai, ...obj.providers?.pixai, model: PIXAI_MODELS.some((entry) => entry.value === obj.providers?.pixai?.model) ? obj.providers!.pixai.model : PIXAI_MODEL, customModel: '' },
