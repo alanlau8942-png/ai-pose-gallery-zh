@@ -3,7 +3,7 @@ import { Link, useLocation } from '@tanstack/react-router'
 import { CopyIcon, DicesIcon, LoaderCircleIcon, PersonStandingIcon, ShirtIcon, SparklesIcon, Trash2Icon, UserRoundIcon, XIcon } from 'lucide-react'
 import { toast } from '@/lib/notifications'
 import { costumesQuery, isDuoPose, portraitsQuery, posesQuery } from '@/api/gallery'
-import { poseThumbPath, referenceImageUrl } from '@/lib/recipeImages'
+import { hasPoseDepthMap, poseThumbPath, referenceImageUrl } from '@/lib/recipeImages'
 import { workflowIdentity } from '@/lib/comfyWorkflowParameters'
 import { Button } from '@/components/ui/button'
 import { buildRecipePrompt } from '@/services/aiGenerator'
@@ -189,7 +189,7 @@ export function RecipeDock() {
                 />
                 <div className="min-w-0 max-w-full flex-1">
                   <div className="truncate text-[11px] font-medium sm:text-xs" title={recipe.pose.姿势名称}>{recipe.pose.姿势名称}</div>
-                  {recipe.pose.source !== 'upload' && (
+                  {recipe.pose.source !== 'upload' && hasPoseDepthMap(recipe.pose) && (
                     <button
                       type="button"
                       onClick={toggleRecipePoseDepth}

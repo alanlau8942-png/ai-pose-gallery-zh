@@ -111,7 +111,7 @@ const NSFW_COSTUME_CATEGORIES = new Set(["内衣・睡衣", "性感穿搭"]);
 
 function isItemNsfw(lib, item) {
   if (lib === "pose") return NSFW_POSE_SYSTEMS.has(item["体系"]);
-  if (lib === "costume") return Boolean(item["敏感"]) || NSFW_COSTUME_CATEGORIES.has(item["分类"]);
+  if (lib === "costume") return Boolean(item["敏感"]) || NSFW_COSTUME_CATEGORIES.has(item["子分类"] || item["分类"]);
   return false;
 }
 

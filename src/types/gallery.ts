@@ -43,6 +43,10 @@ export interface CostumeItem {
   敏感?: boolean
   id: string
   分类: string
+  /** 二级分类（小类）：旧分类去掉男女前缀后的值，如「冬季穿搭」。
+      顶层「分类」只取「男士穿搭」「女士穿搭」两值（2026-12-04 整理）。
+      其它来源（动漫/历代）的数据没有该字段时，用 costumeSubcategoryOf() 从「分类」推导。 */
+  子分类?: string
   服装名称: string
   标签: string[]
   关键词: string

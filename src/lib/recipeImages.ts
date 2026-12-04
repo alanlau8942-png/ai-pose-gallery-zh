@@ -4,9 +4,24 @@ export function referenceImageUrl(src: string): string {
   return /^(data:|blob:|https?:\/\/|\/)/i.test(src) ? src : `/${src}`
 }
 
+/**
+ * 该姿势是否有深度图变体。
+ * 深度图只为原版姿势（1439 条 + 110 条 custom）生成过；WaveSpeed 姿势
+ * （id 以 ws_ 开头、体系含 WaveSpeed）从未生成深度图。深度模式下对
+ * WaveSpeed 姿势改写路径会指向不存在的 thumbs/depth/wavespeed-pose/*
+ * / img/depth/wavespeed-pose/*，nginx 又把 404 回落成 index.html，
+ * 浏览器拿到 HTML 当图片解码 → 全站 WaveSpeed 姿势破图（2026-12-04 实测）。
+ * 没有深度图的姿势一律回落白模图。
+ */
+export function hasPoseDepthMap(pose: PoseItem): boolean {
+  if (typeof pose.id === 'string' && pose.id.startsWith('ws_')) return false
+  if (typeof pose.体系 === 'string' && pose.体系.includes('WaveSpeed')) return false
+  return true
+}
+
 export function poseThumbPath(pose: PoseItem, useDepth = Boolean(pose.useDepth)): string {
   const raw = pose.缩略图
-  if (pose.source === 'upload' || !useDepth || /^(data:|blob:|https?:\/\/)/i.test(raw)) return raw
+  if (pose.source === 'upload' || !useDepth || !hasPoseDepthMap(pose) || /^(data:|blob:|https?:\/\/)/i.test(raw)) return raw
   const clean = raw.replace(/^\/+/, '')
   if (clean.startsWith('thumbs/depth/')) return raw
   if (clean.startsWith('thumbs/')) {
@@ -17,7 +32,7 @@ export function poseThumbPath(pose: PoseItem, useDepth = Boolean(pose.useDepth))
 
 export function poseImagePath(pose: PoseItem, useDepth = Boolean(pose.useDepth)): string {
   const raw = pose.原图 || pose.缩略图
-  if (pose.source === 'upload' || !useDepth || /^(data:|blob:|https?:\/\/)/i.test(raw)) return raw
+  if (pose.source === 'upload' || !useDepth || !hasPoseDepthMap(pose) || /^(data:|blob:|https?:\/\/)/i.test(raw)) return raw
   const clean = raw.replace(/^\/+/, '')
   if (clean.startsWith('img/depth/')) return raw
   if (clean.startsWith('img/')) {

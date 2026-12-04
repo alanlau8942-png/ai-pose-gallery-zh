@@ -23,7 +23,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
-import { poseImagePath, poseThumbPath } from '@/lib/recipeImages'
+import { hasPoseDepthMap, poseImagePath, poseThumbPath } from '@/lib/recipeImages'
 import { cn } from '@/lib/utils'
 import { useStudio } from '@/store/studioStore'
 import type { PoseGroup, PoseItem } from '@/types/gallery'
@@ -37,7 +37,7 @@ export const Route = createFileRoute('/poses')({
 
 function PosesPage() {
   const { data } = useSuspenseQuery(posesQuery)
-  const { recipe, togglePose, safeMode, requestUnlockNsfw, poseDepthMode, setPoseDepthMode } = useStudio()
+  const { recipe, togglePose, safeMode, poseDepthMode, setPoseDepthMode } = useStudio()
 
   const [line, setLine] = useState('')
   const [gender, setGender] = useState<PoseGender>('all')
@@ -85,7 +85,6 @@ function PosesPage() {
       ),
     [data.lines, safeMode, gender]
   )
-  const hiddenNsfwCount = data.items.length - baseItems.length
 
   const categories = useMemo(() => {
     const filtered = genderItems.filter((x) => !activeLine || x.体系 === activeLine)
@@ -294,23 +293,6 @@ function PosesPage() {
             </button>
           )
         })}
-        {safeMode && hiddenNsfwCount > 0 && (
-          <button
-            type="button"
-            onClick={() =>
-              requestUnlockNsfw(() => {
-                // 解锁的是 18+ 女体系，先把性别放回全部，否则留着「男性」会筛空。
-                setGender('all')
-                setLine('全身单人・性感系')
-                setCategory('all')
-                setShown(60)
-              })
-            }
-            className="shrink-0 rounded-full border border-dashed border-rose-500/40 bg-rose-500/5 px-3.5 py-1.5 text-sm font-medium text-rose-600 transition-colors hover:bg-rose-500/10 dark:text-rose-400"
-          >
-            🔒 解锁 18+ 性感/双人系 ({hiddenNsfwCount})
-          </button>
-        )}
       </div>
 
       {/* 搜索与筛选面板 */}
@@ -529,6 +511,10 @@ function PosesPage() {
             const it = viewer.item
             const picked = recipe.pose?.id === it.id && Boolean(recipe.pose?.useDepth) === poseDepthMode
             const activeImgPath = poseImagePath(it, poseDepthMode)
+            // WaveSpeed 姿势没有深度图：poseImagePath 已回落白模图，这里标签/下载名也要跟实际走，
+            // 否则详情里会写着“深度图”却显示白模图（2026-12-04 WS189-192 破图教训）。
+            const effectiveDepth = poseDepthMode && hasPoseDepthMap(it)
+            const imgExt = activeImgPath.endsWith('.webp') ? '.webp' : '.png'
             return (
               <div className="grid md:grid-cols-[1fr_300px]">
                 <div className="relative flex max-h-[78dvh] min-h-[min(360px,65dvh)] items-center justify-center bg-muted/60 p-4">
@@ -641,22 +627,22 @@ function PosesPage() {
                       <dt className="text-muted-foreground">动作分类</dt>
                       <dd className="font-medium">{it.分类}</dd>
                       <dt className="text-muted-foreground">当前模式</dt>
-                      <dd className="font-medium">{poseDepthMode ? '深度图 (Depth Map)' : '3D 素体白模'}</dd>
+                      <dd className="font-medium">{effectiveDepth ? '深度图 (Depth Map)' : '3D 素体白模'}</dd>
                       <dt className="text-muted-foreground">原图尺寸</dt>
-                      <dd className="font-medium">900 × 1200 {poseDepthMode ? 'WebP' : 'PNG'}</dd>
+                      <dd className="font-medium">900 × 1200 {imgExt === '.webp' ? 'WebP' : 'PNG'}</dd>
                     </dl>
                   </div>
 
                   <div className="flex flex-col gap-2">
                     <Button onClick={() => togglePose(it)} variant={picked ? 'secondary' : 'default'}>
                       {picked ? <CheckIcon className="size-4" /> : <PlusIcon className="size-4" />}
-                      {picked ? '已在角色配方中（点击移除）' : `加入角色配方（${poseDepthMode ? '深度图' : '白模'}）`}
+                      {picked ? '已在角色配方中（点击移除）' : `加入角色配方（${effectiveDepth ? '深度图' : '白模'}）`}
                     </Button>
                     <div className="grid grid-cols-2 gap-2">
                       <Button variant="outline" size="sm" asChild>
-                        <a href={`/${activeImgPath}`} download={`${it.id}${poseDepthMode ? '_depth.webp' : '.png'}`}>
+                        <a href={`/${activeImgPath}`} download={`${it.id}${effectiveDepth ? '_depth' : ''}${imgExt}`}>
                           <DownloadIcon className="size-3.5" />
-                          下载{poseDepthMode ? '深度图' : ' PNG'}
+                          下载{effectiveDepth ? '深度图' : imgExt === '.webp' ? ' WebP 图' : ' PNG'}
                         </a>
                       </Button>
                       <Button variant="outline" size="sm" asChild>

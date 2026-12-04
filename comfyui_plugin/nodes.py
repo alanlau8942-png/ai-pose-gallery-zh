@@ -88,7 +88,7 @@ def _build_pose_prompts(item: dict) -> tuple[str, str]:
 
 def _build_costume_prompts(item: dict) -> tuple[str, str]:
     title = item.get("服装名称") or item.get("标题") or ""
-    cat = item.get("分类", "")
+    cat = item.get("子分类") or item.get("分类", "")
     tags = "、".join(item.get("标签", [])[:8])
     desc_en = item.get("关键词", "") or title
     zh = f"身穿{cat}：{title}" + (f"（细节：{tags}）" if tags else "")

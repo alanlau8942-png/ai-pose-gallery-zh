@@ -59,8 +59,28 @@ export function isNsfwCostumeCategory(category: string): boolean {
   return NSFW_COSTUME_CATEGORIES.has(category)
 }
 
+/** 服装的二级分类（小类）：优先读「子分类」字段；老数据/外站数据没有该字段时，
+    去掉「分类」里的男女前缀（「男装・」「女装・」）后即为小类。 */
+export function costumeSubcategoryOf(item: CostumeItem): string {
+  if (item.子分类) return item.子分类
+  return item.分类.replace(/^(男装・|女装・)/, '')
+}
+
+/** 服装的顶层性别分类：只取「男士穿搭」「女士穿搭」。
+    costume-zh.json 已在 2026-12-04 改成该值；其它来源按以下规则推导：
+    - 分类带「男装・」前缀 → 男士穿搭；带「女装・」→ 女士穿搭；
+    - Shisei 按标签里的「男装」/「女装」；
+    - 其余（gia 写实/动漫、CharaDB 均为女装，数据里 0 条男装指标）→ 女士穿搭。 */
+export function costumeGenderOf(item: CostumeItem): '男士穿搭' | '女士穿搭' {
+  if (item.分类 === '男士穿搭' || item.分类 === '女士穿搭') return item.分类
+  if (item.分类.startsWith('男装・')) return '男士穿搭'
+  if (item.分类.startsWith('女装・')) return '女士穿搭'
+  if ((item.标签 || []).includes('男装')) return '男士穿搭'
+  return '女士穿搭'
+}
+
 export function isNsfwCostume(item: CostumeItem): boolean {
-  return Boolean(item.敏感) || NSFW_COSTUME_CATEGORIES.has(item.分类)
+  return Boolean(item.敏感) || NSFW_COSTUME_CATEGORIES.has(costumeSubcategoryOf(item))
 }
 
 export function buildPoseGroups(items: PoseItem[]): { items: PoseItem[]; groups: PoseGroup[]; lines: string[] } {

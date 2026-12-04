@@ -157,7 +157,7 @@ test('数据：20 条男性人像发型名全是短男士发型名，无标题�
   assert.deepEqual([...names].sort(), [...expected].sort())
 })
 
-test('数据：男士底裤条目已移除（无配图、三个图片字段全空，2026-12-03 F-02），meta 计数 1720/13', () => {
+test('数据：男士底裤条目已移除（无配图、三个图片字段全空，2026-12-03 F-02），meta 计数 1720/123', () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..')
   const costumes = JSON.parse(readFileSync(join(root, 'data/costume-zh.json'), 'utf-8')) as Array<Record<string, unknown>>
   assert.equal(costumes.length, 1720) // 2026-12-04：1420（F-02 后）+ 300 WaveSpeed
@@ -165,5 +165,5 @@ test('数据：男士底裤条目已移除（无配图、三个图片字段全�
   assert.equal(entry, undefined, '底裤条目已移除（图在三份本地备份与服务器上都找不到，无图可补）')
   const meta = JSON.parse(readFileSync(join(root, 'data/costume-meta-zh.json'), 'utf-8')) as { total: number; 各分类数量: Record<string, number> }
   assert.equal(meta.total, 1720) // 2026-12-04：1420（F-02 后）+ 300 WaveSpeed
-  assert.equal(meta['各分类数量']['男士穿搭'], 13)
+  assert.equal(meta['各分类数量']['男士穿搭'], 123) // 2026-12-04 整理：顶层只剩男士/女士穿搭，男士 13 定制 + 110 WaveSpeed = 123
 })

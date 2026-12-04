@@ -15,7 +15,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from '@/lib/notifications'
-import { costumesQuery, isNsfwCostume, isNsfwCostumeCategory } from '@/api/gallery'
+import { costumesQuery, costumeGenderOf, costumeSubcategoryOf, isNsfwCostume, isNsfwCostumeCategory } from '@/api/gallery'
 import { EmptyState } from '@/components/common/EmptyState'
 import { PageHeader } from '@/components/common/PageHeader'
 import { Badge } from '@/components/ui/badge'
@@ -54,7 +54,7 @@ function CostumeThumbnail({ item, onOpen, picked, onToggle }: { item: CostumeIte
       )}
       <span className="absolute inset-x-2 top-2 flex items-center justify-between gap-1">
         <span className="rounded-md bg-black/70 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">{item.id}</span>
-        <span className="rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-900">{item.分类}</span>
+        <span className="rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-900">{costumeSubcategoryOf(item)}</span>
       </span>
     </button>
     <button type="button" onClick={onToggle} className={cn(
@@ -73,47 +73,62 @@ function CostumeThumbnail({ item, onOpen, picked, onToggle }: { item: CostumeIte
 
 function CostumesPage() {
   const { data: costumes } = useSuspenseQuery(costumesQuery)
-  const { recipe, toggleCostume, safeMode, requestUnlockNsfw } = useStudio()
+  const { recipe, toggleCostume, safeMode } = useStudio()
 
   const [source, setSource] = useState('all')
   const [view, setView] = useState({ itemId: '', id: 'front' })
   const [category, setCategory] = useState('')
+  const [subcategory, setSubcategory] = useState('')
   const [kind, setKind] = useState('全部')
   const [tag, setTag] = useState('all')
   const [query, setQuery] = useState('')
   const [shown, setShown] = useState(60)
   const [viewerIndex, setViewerIndex] = useState<number | null>(null)
 
-  const activeCategory = safeMode && category && isNsfwCostumeCategory(category) ? '' : category
+  // 顶层只有「男士穿搭」「女士穿搭」两类；小类（冬季穿搭等）是第二级。
+  // 18+ 小类在安全模式下自动回到全部，不显示解锁按钮——解锁只走顶部导航栏的安全模式开关。
+  const activeSubcategory = safeMode && subcategory && isNsfwCostumeCategory(subcategory) ? '' : subcategory
 
   const baseCostumes = useMemo(
     () => costumes.filter((x) => (source === 'all' || costumeSourceId(x) === source) && (kind === '全部' || (x.一级分类 || '现实') === kind) && (!safeMode || !isNsfwCostume(x))),
     [costumes, safeMode, kind, source]
   )
-  const hiddenNsfwCount = costumes.filter((x) => (source === 'all' || costumeSourceId(x) === source) && (kind === '全部' || (x.一级分类 || '现实') === kind) && isNsfwCostume(x)).length
-  const activeTag = tag === 'all' || baseCostumes.some((x) => (!activeCategory || x.分类 === activeCategory) && x.标签.includes(tag)) ? tag : 'all'
+  const activeTag = tag === 'all' || baseCostumes.some((x) => (!category || costumeGenderOf(x) === category) && (!activeSubcategory || costumeSubcategoryOf(x) === activeSubcategory) && x.标签.includes(tag)) ? tag : 'all'
 
+  // 顶层分类药丸：只显示男士穿搭 / 女士穿搭（按该顺序），有数据的才出现。
   const categories = useMemo(() => {
-    const all = [...new Set(baseCostumes.map((x) => x.分类))]
-    // 男士穿搭只有 14 条，按数据首次出现顺序排在横向滚动药丸行最末尾，手机上很难翻到，固定置顶到「全部穿搭」之后。
-    return all.includes('男士穿搭') ? ['男士穿搭', ...all.filter((c) => c !== '男士穿搭')] : all
+    const present = new Set(baseCostumes.map((x) => costumeGenderOf(x)))
+    return (['男士穿搭', '女士穿搭'] as const).filter((c) => present.has(c))
   }, [baseCostumes])
 
+  // 二级小类药丸：只在选了顶层分类后出现，列出该顶层下的小类，按数量从多到少排。
+  const subcategories = useMemo(() => {
+    if (!category) return [] as Array<{ name: string; count: number }>
+    const counts = new Map<string, number>()
+    for (const x of baseCostumes) {
+      if (costumeGenderOf(x) !== category) continue
+      const sub = costumeSubcategoryOf(x)
+      counts.set(sub, (counts.get(sub) || 0) + 1)
+    }
+    return [...counts.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh'))
+  }, [baseCostumes, category])
+
   const allTags = useMemo(() => {
-    const subset = baseCostumes.filter((x) => !activeCategory || x.分类 === activeCategory)
+    const subset = baseCostumes.filter((x) => (!category || costumeGenderOf(x) === category) && (!activeSubcategory || costumeSubcategoryOf(x) === activeSubcategory))
     return [...new Set(subset.flatMap((x) => x.标签 || []))]
-  }, [baseCostumes, activeCategory])
+  }, [baseCostumes, category, activeSubcategory])
 
   const q = query.trim().toLowerCase()
 
   const filtered = useMemo(() => {
     return baseCostumes.filter((item) => {
-      if (activeCategory && item.分类 !== activeCategory) return false
+      if (category && costumeGenderOf(item) !== category) return false
+      if (activeSubcategory && costumeSubcategoryOf(item) !== activeSubcategory) return false
       if (activeTag !== 'all' && !(item.标签 || []).includes(activeTag)) return false
       if (q && !item.检索.toLowerCase().includes(q)) return false
       return true
     })
-  }, [baseCostumes, activeCategory, activeTag, q])
+  }, [baseCostumes, category, activeSubcategory, activeTag, q])
 
   const viewedItem = viewerIndex !== null ? filtered[viewerIndex] : null
   const currentItem = viewedItem ? selectCostumeView(viewedItem, view.itemId === viewedItem.id ? view.id : 'front') : null
@@ -139,11 +154,11 @@ function CostumesPage() {
         <div className="flex flex-wrap gap-2">
           {['全部', '现实', '二次元'].map((value) => (
             <Button key={value} variant={kind === value ? 'default' : 'outline'} aria-pressed={kind === value} onClick={() => {
-              setKind(value); setCategory(''); setTag('all'); setShown(60); setViewerIndex(null)
+              setKind(value); setCategory(''); setSubcategory(''); setTag('all'); setShown(60); setViewerIndex(null)
             }}>{value}</Button>
           ))}
         </div>
-        <Select value={source} onValueChange={(value) => { setSource(value); setCategory(''); setTag('all'); setShown(60); setViewerIndex(null) }}>
+        <Select value={source} onValueChange={(value) => { setSource(value); setCategory(''); setSubcategory(''); setTag('all'); setShown(60); setViewerIndex(null) }}>
           <SelectTrigger aria-label="服装来源" className="w-56"><SelectValue placeholder="全部来源" /></SelectTrigger>
           <SelectContent><SelectItem value="all">全部来源</SelectItem>{COSTUME_SOURCES.map((entry) => <SelectItem key={entry.id} value={entry.id}>{entry.label}</SelectItem>)}</SelectContent>
         </Select>
@@ -152,59 +167,86 @@ function CostumesPage() {
       <div className="space-y-1 text-xs text-muted-foreground">
         {COSTUME_SOURCES.filter((entry) => (source === 'all' || source === entry.id) && (kind === '全部' || (['gia-anime', 'charadb'].includes(entry.id) ? '二次元' : '现实') === kind)).map((entry) => <p key={entry.id}><a href={entry.url} target="_blank" rel="noopener noreferrer" className="underline">{entry.label}</a>：{entry.notice}</p>)}
       </div>
-      {/* 分类筛选药丸 */}
-      <div className="flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:pb-0">
+      {/* 顶层分类：只分男士穿搭 / 女士穿搭；小类（冬季穿搭等）是第二行。
+          18+ 解锁只走顶部导航栏的安全模式开关，这里不再放重复的解锁按钮。 */}
+      <div className="flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:pb-0" aria-label="服装顶层分类">
         <button
           type="button"
           onClick={() => {
             setCategory('')
+            setSubcategory('')
             setTag('all')
             setShown(60)
           }}
           className={cn(
             'shrink-0 rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors',
-            activeCategory === '' ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:text-foreground'
+            category === '' ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:text-foreground'
           )}
         >
           全部穿搭 ({baseCostumes.length})
         </button>
         {categories.map((c) => {
-          const cnt = baseCostumes.filter((x) => x.分类 === c).length
-          const isNsfw = isNsfwCostumeCategory(c)
+          const cnt = baseCostumes.filter((x) => costumeGenderOf(x) === c).length
           return (
             <button
               key={c}
               type="button"
               onClick={() => {
                 setCategory(c)
+                setSubcategory('')
                 setTag('all')
                 setShown(60)
               }}
               className={cn(
                 'shrink-0 rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors',
-                activeCategory === c ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:text-foreground'
+                category === c ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:text-foreground'
               )}
             >
-              {c} ({cnt}){isNsfw ? ' · 18+' : ''}
+              {c} ({cnt})
             </button>
           )
         })}
-        {safeMode && hiddenNsfwCount > 0 && (
+      </div>
+
+      {/* 二级小类：选了男士/女士穿搭后才出现 */}
+      {category !== '' && subcategories.length > 0 && (
+        <div className="flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:pb-0" aria-label="服装小类">
           <button
             type="button"
-            onClick={() =>
-              requestUnlockNsfw(() => {
-                setCategory('')
-                setTag('all')
-                setShown(60)
-              })
-            }
-            className="shrink-0 rounded-full border border-dashed border-rose-500/40 bg-rose-500/5 px-3.5 py-1.5 text-sm font-medium text-rose-600 transition-colors hover:bg-rose-500/10 dark:text-rose-400"
+            onClick={() => {
+              setSubcategory('')
+              setTag('all')
+              setShown(60)
+            }}
+            className={cn(
+              'shrink-0 rounded-full px-3 py-1 text-sm font-medium transition-colors',
+              activeSubcategory === '' ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:text-foreground'
+            )}
           >
-            🔒 解锁 18+ 敏感服装 ({hiddenNsfwCount})
+            全部小类
           </button>
-        )}
-      </div>
+          {subcategories.map(({ name, count }) => {
+            const isNsfw = isNsfwCostumeCategory(name)
+            return (
+              <button
+                key={name}
+                type="button"
+                onClick={() => {
+                  setSubcategory(name)
+                  setTag('all')
+                  setShown(60)
+                }}
+                className={cn(
+                  'shrink-0 rounded-full px-3 py-1 text-sm font-medium transition-colors',
+                  activeSubcategory === name ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:text-foreground'
+                )}
+              >
+                {name} ({count}){isNsfw ? ' · 18+' : ''}
+              </button>
+            )
+          })}
+        </div>
+      )}
 
       {/* 搜索与单品筛选栏 */}
       <div className="grid gap-3 rounded-[22px] bg-muted p-4 @xl/main:grid-cols-2 @3xl/main:grid-cols-[minmax(0,1fr)_220px_auto]">
@@ -247,6 +289,7 @@ function CostumesPage() {
           className="h-9"
           onClick={() => {
             setCategory('')
+            setSubcategory('')
             setTag('all')
             setQuery('')
             setKind('全部')
@@ -339,7 +382,7 @@ function CostumesPage() {
                   <div className="space-y-4">
                     <DialogHeader>
                       <div className="flex items-center gap-2">
-                        <Badge>{currentItem.分类}</Badge>
+                        <Badge>{costumeSubcategoryOf(currentItem)}</Badge>
                         <Badge variant="outline">{currentItem.id}</Badge>
                       </div>
                       <DialogTitle className="mt-2 text-base leading-snug">{currentItem.服装名称}</DialogTitle>
